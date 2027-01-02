@@ -58,7 +58,7 @@ public final class Demo extends Application {
 
         stage.setTitle("Virtual Terminal");
         stage.setScene(scene);
-        stage.setResizable(false);
+        stage.setResizable(true);
 
         terminal.drawCharacter(3, 2, 'A');
         terminal.draw();

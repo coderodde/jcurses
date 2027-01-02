@@ -24,8 +24,8 @@ public final class VirtualTerminal extends Canvas {
     private static final Color DEFAULT_BACKGROUND_COLOR = Color.BLACK;
     private static final Color DEFAULT_FOREGROUND_COLOR = Color.WHITE;
     
-    private final int width;
-    private final int height;
+    private int width;
+    private int height;
     
     private Font font    = Font.font("Monospaced", DEFAULT_FONT_SIZE);
     
@@ -45,11 +45,11 @@ public final class VirtualTerminal extends Canvas {
     private int dragOffsetX;
     private int dragOffsetY;
     
+    private boolean isResizable = true;
+    
     public VirtualTerminal(int width,
                            int height,
                            int fontSize) {
-        
-        
         
         this.width      = checkIsPositive(width);
         this.height     = checkIsPositive(height);
@@ -115,6 +115,84 @@ public final class VirtualTerminal extends Canvas {
         colorBuffer = buf;
     }
     
+    public int getColumnCount() {
+        return width;
+    }
+    
+    public int getRowCount() {
+        return height;
+    }
+    
+    @Override
+    public boolean isResizable() {
+        return isResizable;
+    }
+    
+    public void setResizable(boolean isResizable) {
+        if (this.isResizable == isResizable) {
+            return;
+        }
+        
+        this.isResizable = isResizable;
+        
+        if (getParent() != null) {
+            getParent().requestLayout();
+        }
+    }
+    
+    @Override
+    public double minWidth(double height) {
+        return characterWidth;
+    }
+    
+    @Override
+    public double minHeight(double width) {
+        return characterHeight;
+    }
+    
+    @Override
+    public double prefWidth(double height) {
+        return getWidth();
+    }
+    
+    @Override
+    public double prefHeight(double width) {
+        return getHeight();
+    }
+    
+    @Override
+    public double maxWidth(double height) {
+        return Double.MAX_VALUE;
+    }
+    
+    @Override
+    public double maxHeight(double width) {
+        return Double.MAX_VALUE;
+    }
+    
+    @Override
+    public void resize(double pixelWidth, 
+                       double pixelHeight) {
+        if (!isResizable) {
+            return;
+        }
+        
+        pixelWidth  = Math.max(characterWidth,  pixelWidth);
+        pixelHeight = Math.max(characterHeight, pixelHeight);
+        
+        int newWidth  = (int)(pixelWidth  / characterWidth);
+        int newHeight = (int)(pixelHeight / characterHeight);
+        
+        if (newWidth != width || newHeight != height) {
+            resizeBuffers(newWidth, newHeight);
+        }
+        
+        setWidth (pixelWidth);
+        setHeight(pixelHeight);
+        
+        draw();
+    }
+    
     public void clear() {
         var gc = getGraphicsContext2D();
         
@@ -127,6 +205,7 @@ public final class VirtualTerminal extends Canvas {
     }
     
     public void draw() {
+        clear();
         clearBuffers();
         
         for (Window wnd : windowStack) {
@@ -293,5 +372,13 @@ public final class VirtualTerminal extends Canvas {
                                                foregroundColor);
             }
         }
+    }
+    
+    private void resizeBuffers(int newWidth, int newHeight) {
+        this.width  = newWidth;
+        this.height = newHeight;
+        
+        this.characterBuffer = new CharBuffer (newWidth, newHeight);
+        this.colorBuffer     = new ColorBuffer(newWidth, newHeight);
     }
 }
