@@ -82,6 +82,10 @@ public class Window {
         return height;
     }
     
+    public boolean isResizable() {
+        return resizable;
+    }
+    
     public void setWidth(int width) {
         resize(width, height);
     }

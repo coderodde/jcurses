@@ -20,9 +20,22 @@ import javafx.scene.text.Text;
  */
 public final class VirtualTerminal extends Canvas {
     
+    private static final int RESIZE_BORDER_SIZE         = 6;
     private static final int DEFAULT_FONT_SIZE          = 12;
     private static final Color DEFAULT_BACKGROUND_COLOR = Color.BLACK;
     private static final Color DEFAULT_FOREGROUND_COLOR = Color.WHITE;
+    
+    private enum ResizeDirection {
+        NONE,
+        NORTH,
+        NORTH_EAST,
+        EAST,
+        SOUTH_EAST,
+        SOUTH,
+        SOUTH_WEST,
+        WEST,
+        NORTH_WEST;
+    }
     
     private int width;
     private int height;
@@ -44,6 +57,18 @@ public final class VirtualTerminal extends Canvas {
     private Window draggedWindow;
     private int dragOffsetX;
     private int dragOffsetY;
+    
+    private Window resizedWindow;
+    private ResizeDirection resizeDirection = ResizeDirection.NONE;
+    
+    private double resizeStartMouseX;
+    private double resizeStartMouseY;
+    
+    private int resizeStartX;
+    private int resizeStartY;
+    
+    private int resizeStartWidth;
+    private int resizeStartHeight;
     
     private boolean isResizable = true;
     
@@ -254,11 +279,34 @@ public final class VirtualTerminal extends Canvas {
         windowStack.addLast(wnd); // Put the wnd on top of all other windows.
     }
     
+    // TODO: Hide?
     public Window peekWindow(int cursorX, int cursorY) {
         for (int i = windowStack.size() - 1; i >= 0; --i) {
             Window wnd = windowStack.get(i);
             
             if (wnd.containsCell(cursorX, cursorY)) {
+                return wnd;
+            }
+        }
+        
+        return null;
+    }
+    
+    private Window peekResizeWindow(double mouseX, double mouseY) {
+        
+        int x = (int) Math.floor(mouseX / characterWidth);
+        int y = (int) Math.floor(mouseY / characterHeight);
+        
+        for (int i = windowStack.size() - 1; i >= 0; --i) {
+            Window wnd = windowStack.get(i);
+            
+            if (wnd.containsCell(x, y)) {
+                return null;
+            }
+            
+            if (getResizeDirection(wnd, mouseX, mouseY) 
+                    != ResizeDirection.NONE) {
+                
                 return wnd;
             }
         }
@@ -294,16 +342,11 @@ public final class VirtualTerminal extends Canvas {
         setOnMousePressed (this::handleMousePressed);
         setOnMouseDragged (this::handleMouseDragged);
         setOnMouseReleased(this::handleMouseReleased);
-        
-        setOnMouseMoved(e -> {
-            int x = (int) Math.floor(e.getX() / characterWidth);
-            int y = (int) Math.floor(e.getY() / characterHeight);
-            
-            Window wnd = peekWindow(x, y);
-            
-            setCursor(wnd != null && wnd.containsTopBorderCell(x, y)
-                      ? Cursor.MOVE
-                      : Cursor.DEFAULT);
+        setOnMouseMoved   (this::handleMouseMoved);
+        setOnMouseExited(e -> {
+            if (resizedWindow == null && draggedWindow == null) {
+                setCursor(Cursor.DEFAULT);
+            }
         });
     }
     
@@ -312,10 +355,34 @@ public final class VirtualTerminal extends Canvas {
             return;
         }
         
+        Window wnd = peekResizeWindow(e.getX(), 
+                                      e.getY());
+        
+        if (wnd != null) {
+            resizedWindow = wnd;
+            
+            resizeDirection = getResizeDirection(wnd, 
+                                                 e.getX(), 
+                                                 e.getY());
+            
+            resizeStartMouseX = e.getX();
+            resizeStartMouseY = e.getY();
+            
+            resizeStartX = wnd.getStartX();
+            resizeStartY = wnd.getStartY();
+            
+            resizeStartWidth  = wnd.getWidth();
+            resizeStartHeight = wnd.getHeight();
+            
+            moveWindowToFront(wnd);
+            draw();
+            return;
+        }
+        
         int x = (int) Math.floor(e.getX() / characterWidth);
         int y = (int) Math.floor(e.getY() / characterHeight);
         
-        Window wnd = peekWindow(x, y);
+        wnd = peekWindow(x, y);
         
         if (wnd == null) {
             return;
@@ -334,6 +401,11 @@ public final class VirtualTerminal extends Canvas {
     }
     
     private void handleMouseDragged(MouseEvent e) {
+        if (resizedWindow != null) {
+            handleWindowResize(e);
+            return;
+        }
+        
         if (draggedWindow == null) {
             return;
         }
@@ -355,7 +427,35 @@ public final class VirtualTerminal extends Canvas {
     private void handleMouseReleased(MouseEvent e) {
         if (e.getButton() == MouseButton.PRIMARY) {
             draggedWindow = null;
+            resizedWindow = null;
+            
+            resizeDirection = ResizeDirection.NONE;
+            
+            handleMouseMoved(e);
         }
+    }
+    
+    private void handleMouseMoved(MouseEvent e) {
+        Window wnd = peekResizeWindow(e.getX(), e.getY());
+        
+        if (wnd != null) {
+            setCursor(
+                getResizeCursor(
+                    getResizeDirection(wnd,
+                                       e.getX(),
+                                       e.getY())));
+            
+            return;
+        }
+        
+        int x = (int) Math.floor(e.getX() / characterWidth);
+        int y = (int) Math.floor(e.getY() / characterHeight);
+
+        wnd = peekWindow(x, y);
+
+        setCursor(wnd != null && wnd.containsTopBorderCell(x, y)
+                  ? Cursor.MOVE
+                  : Cursor.DEFAULT);
     }
     
     private void clearBuffers() {
@@ -380,5 +480,146 @@ public final class VirtualTerminal extends Canvas {
         
         this.characterBuffer = new CharBuffer (newWidth, newHeight);
         this.colorBuffer     = new ColorBuffer(newWidth, newHeight);
+    }
+    
+    private ResizeDirection getResizeDirection(Window wnd,
+                                               double mouseX,
+                                               double mouseY) {
+        
+        if (!wnd.isResizable()) {
+            return ResizeDirection.NONE;
+        }
+        
+        double left   = (double) wnd.getStartX()        * characterWidth;
+        double top    = (double) wnd.getStartY()        * characterHeight;
+        double right  = left + (double) wnd.getWidth()  * characterWidth;
+        double bottom = top  + (double) wnd.getHeight() * characterHeight;
+        
+        int b = RESIZE_BORDER_SIZE;
+        
+        if (mouseX <  left   - b ||
+            mouseX >= right  + b ||
+            mouseY <  top    - b ||
+            mouseY >= bottom + b) {
+            
+            return ResizeDirection.NONE;
+        }
+        
+        boolean west  = mouseX <  left;
+        boolean east  = mouseX >= right;
+        boolean north = mouseY <  top;
+        boolean south = mouseY >= bottom;
+        
+        if (north && west) {
+            return ResizeDirection.NORTH_WEST;
+        }
+        
+        if (north && east) {
+            return ResizeDirection.NORTH_EAST;
+        }
+        
+        if (south && west) {
+            return ResizeDirection.SOUTH_WEST;
+        }
+        
+        if (south && east) {
+            return ResizeDirection.SOUTH_EAST;
+        }
+        
+        if (north) {
+            return ResizeDirection.NORTH;
+        }
+        
+        if (south) {
+            return ResizeDirection.SOUTH;
+        }
+        
+        if (west) {
+            return ResizeDirection.WEST;
+        }
+        
+        if (east) {
+            return ResizeDirection.EAST;
+        }
+        
+        return ResizeDirection.NONE;
+    }
+    
+    private Cursor getResizeCursor(ResizeDirection direction) {
+        return switch (direction) {
+            case NORTH      -> Cursor.N_RESIZE;
+            case NORTH_EAST -> Cursor.NE_RESIZE;
+            case EAST       -> Cursor.E_RESIZE;
+            case SOUTH_EAST -> Cursor.SE_RESIZE;
+            case SOUTH      -> Cursor.S_RESIZE;
+            case SOUTH_WEST -> Cursor.SW_RESIZE;
+            case WEST       -> Cursor.W_RESIZE;
+            case NORTH_WEST -> Cursor.NW_RESIZE;
+            case NONE       -> Cursor.DEFAULT;
+        };
+    }
+    
+    private void handleWindowResize(MouseEvent e) {
+        int dx = (int) Math.round(
+                    (e.getX() - resizeStartMouseX) / characterWidth);
+        
+        int dy = (int) Math.round(
+                    (e.getY() - resizeStartMouseY) / characterHeight);
+        
+        boolean west = switch (resizeDirection) {
+            case WEST, NORTH_WEST, SOUTH_WEST -> true;
+            default                           -> false;
+        };
+        
+        boolean east = switch (resizeDirection) {
+            case EAST, NORTH_EAST, SOUTH_EAST -> true;
+            default                           -> false;
+        };
+        
+        boolean north = switch (resizeDirection) {
+            case NORTH, NORTH_WEST, NORTH_EAST -> true;
+            default                            -> false;
+        };
+        
+        boolean south = switch (resizeDirection) {
+            case SOUTH, SOUTH_WEST, SOUTH_EAST -> true;
+            default                            -> false;
+        };
+        
+        int newWidth  = resizeStartWidth;
+        int newHeight = resizeStartHeight;
+        
+        if (west) {
+            newWidth -= dx;
+        }
+        
+        if (east) {
+            newWidth += dx;
+        }
+        
+        if (north) {
+            newHeight -= dy;
+        }
+        
+        if (south) {
+            newHeight += dy;
+        }
+        
+        resizedWindow.resize(newWidth, newHeight);
+        
+        int newX = resizeStartX;
+        int newY = resizeStartY;
+        
+        if (west) {
+            newX += resizeStartWidth - resizedWindow.getWidth();
+        }
+        
+        if (north) {
+            newY += resizeStartHeight - resizedWindow.getHeight();
+        }
+        
+        resizedWindow.moveTo(newX, newY);
+        
+        draw();
     }
 }
